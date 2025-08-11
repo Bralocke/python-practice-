@@ -1,0 +1,65 @@
+from PIL import Image, ImageDraw
+import numpy as np
+import os
+
+# --- 1. Upload your image in Colab ---
+from google.colab import files
+uploaded = files.upload()  # Choose your image file when prompted
+
+# Get the uploaded filename
+filename = list(uploaded.keys())[0]
+
+# Load image
+frame_rgb = np.array(Image.open(filename).convert("RGB"))
+h, w = frame_rgb.shape[:2]
+
+# --- 2. Set mask parameters (EDIT these for your appendage position) ---
+center_x = w // 2     # X coordinate of mask center
+center_y = h // 2     # Y coordinate of mask center
+axes_len = (40, 80)   # (horizontal radius, vertical radius)
+
+# --- 3. Make an alpha mask (ellipse shape) ---
+alpha_mask = Image.new("L", (w, h), 0)
+draw = ImageDraw.Draw(alpha_mask)
+draw.ellipse(
+    (center_x - axes_len[0], center_y - axes_len[1],
+     center_x + axes_len[0], center_y + axes_len[1]),
+    fill=255
+)
+
+# --- 4. Convert frame to RGBA ---
+frame_rgba = Image.fromarray(frame_rgb).convert("RGBA")
+
+# --- 5. Apply alpha mask to isolate appendage ---
+appendage_crop = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+appendage_crop.paste(frame_rgba, (0, 0), mask=alpha_mask)
+
+# --- 6. Scale up by ~115% ---
+from PIL import Image as PilImage
+scale_factor = 1.15
+new_w = int(w * scale_factor)
+new_h = int(h * scale_factor)
+appendage_scaled = appendage_crop.resize((new_w, new_h), PilImage.Resampling.LANCZOS)
+
+# --- 7. Warp to make pointy ---
+np_img = np.array(appendage_scaled)
+for row in range(new_h):
+    factor = 1.0 + (row / new_h) * 0.15  # gradually stretch horizontally toward tip
+    center = new_w // 2
+    x_indices = np.arange(new_w)
+    new_x = ((x_indices - center) / factor + center).clip(0, new_w - 1).astype(int)
+    np_img[row] = np_img[row, new_x]
+appendage_pointy = Image.fromarray(np_img)
+
+# --- 8. Create final transparent PNG same size as original ---
+overlay_final = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+paste_x = center_x - appendage_pointy.width // 2
+paste_y = center_y - appendage_pointy.height // 2
+overlay_final.paste(appendage_pointy, (paste_x, paste_y), appendage_pointy)
+
+# --- 9. Save final PNG ---
+output_filename = "appendage_overlay_pointy.png"
+overlay_final.save(output_filename)
+
+# --- 10. Download link in Colab ---
+files.download(output_filename)
